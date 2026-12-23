@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 260 170" fill="none">
+  <defs>
+    <radialGradient id="glass" cx=".34" cy=".25" r=".8">
+      <stop stop-color="#fff"/>
+      <stop offset=".32" stop-color="#e1eaff"/>
+      <stop offset=".59" stop-color="#b3b1ff"/>
+      <stop offset=".86" stop-color="#7672f6"/>
+      <stop offset="1" stop-color="#d2d7ff"/>
+    </radialGradient>
+    <linearGradient id="silk" x1="0" y1=".4" x2="1" y2=".7">
+      <stop stop-color="#edfaff"/>
+      <stop offset=".15" stop-color="#70c7ff"/>
+      <stop offset=".5" stop-color="#5561fc"/>
+      <stop offset=".82" stop-color="#b59aff"/>
+      <stop offset="1" stop-color="#f5eaff"/>
+    </linearGradient>
+    <linearGradient id="wave" x1=".25" y1="0" x2=".8" y2=".73">
+      <stop stop-color="#d3edff"/>
+      <stop offset=".23" stop-color="#92aaff"/>
+      <stop offset=".53" stop-color="#5041f4"/>
+      <stop offset=".81" stop-color="#7864ff"/>
+      <stop offset="1" stop-color="#e2cbff"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".25" y2="1">
+      <stop stop-color="#8c91ff"/>
+      <stop offset=".32" stop-color="#fff" stop-opacity=".02"/>
+      <stop offset=".75" stop-color="#fff" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#7768ff"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#7064ff" stop-opacity=".27"/>
+      <stop offset="1" stop-color="#9284ff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <clipPath id="ball"><circle cx="130" cy="77" r="61"/></clipPath>
+    <path id="star" d="M0-10Q1-1 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10" fill="#9695ff"/>
+    <path id="strand" d="M58 53C102 1 122 159 208 50" stroke="white" stroke-width=".65"/>
+    <g id="lines">
+      <use xlink:href="#strand"/>
+      <use xlink:href="#strand" y="2.5"/>
+      <use xlink:href="#strand" y="5"/>
+      <use xlink:href="#strand" y="7.5"/>
+      <use xlink:href="#strand" y="10"/>
+    </g>
+  </defs>
+  <ellipse cx="130" cy="150" rx="61" ry="10" fill="url(#shadow)"/>
+  <circle cx="130" cy="77" r="61" fill="url(#glass)"/>
+  <g clip-path="url(#ball)">
+    <path fill="url(#silk)" d="M63 94Q99-56 171 58T207 138H55Z" opacity=".75" filter="url(#blur)"/>
+    <path fill="url(#glass)" d="M51 57C117-16 138 140 195 41L192 3H51Z"/>
+    <path fill="url(#silk)" d="M55 92C101 126 113 23 184 45Q217 81 184 139H50Z"/>
+    <path fill="url(#wave)" d="M58 53C102 1 122 159 208 50V144H48Z"/>
+    <path d="M59 58C94 44 116 155 201 67" stroke="#4f46ed" stroke-width="19" filter="url(#blur)"/>
+    <path fill="url(#silk)" opacity=".85" d="M58 98C131 149 148 20 204 55V155H60Z"/>
+    <path d="M64 80C98 176 177 35 198 56" stroke="#d9deff" stroke-width="12" filter="url(#blur)"/>
+    <g opacity=".32">
+      <use xlink:href="#lines"/>
+      <use xlink:href="#lines" y="12.5"/>
+      <use xlink:href="#lines" y="25"/>
+      <use xlink:href="#lines" y="37.5"/>
+    </g>
+    <g opacity=".5" transform="translate(279 -31) rotate(11) scale(-1 1)">
+      <use xlink:href="#lines"/>
+      <use xlink:href="#lines" y="12.5"/>
+      <use xlink:href="#lines" y="25"/>
+    </g>
+    <ellipse cx="109" cy="43" rx="45" ry="19" transform="rotate(-23 109 43)" fill="url(#light)" opacity=".93"/>
+    <ellipse cx="160" cy="114" rx="36" ry="15" transform="rotate(-45 160 114)" fill="url(#light)" opacity=".8"/>
+    <circle cx="130" cy="77" r="59" stroke="url(#rim)" stroke-width="5" filter="url(#blur)"/>
+    <circle cx="130" cy="77" r="60" stroke="url(#rim)" stroke-width="2"/>
+  </g>
+  <use xlink:href="#star" transform="translate(51 54) scale(.79)"/>
+  <use xlink:href="#star" transform="translate(201 26) scale(1.05)"/>
+  <use xlink:href="#star" transform="translate(213 107) scale(.6)"/>
+  <circle cx="64" cy="119" r="2.1" fill="#c4b5fd"/>
+  <circle cx="219" cy="48" r="2.2" fill="#c7d2fe"/>
+</svg>

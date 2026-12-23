@@ -1,0 +1,74 @@
+# Dependencies and virtual environments
+node_modules/
+.venv/
+.venv-*/
+venv/
+env/
+.conda/
+__pypackages__/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# Private configuration and credentials
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+.envrc
+.npmrc
+.pypirc
+.aws/
+.ssh/
+*.pem
+*.key
+*.pfx
+*.p12
+credentials.json
+secrets.json
+
+# Local models, weights and checkpoints
+.ollama/
+models/
+weights/
+checkpoints/
+*.gguf
+*.ggml
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.ckpt
+*.onnx
+*.h5
+*.tflite
+
+# Local databases, SQLite sidecars and logs
+*.db
+*.db-*
+*.db3
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.duckdb
+*.duckdb.wal
+logs/
+*.log
+*.log.*
+
+# Build and temporary files
+dist/
+build/
+coverage/
+.cache/
+.vite/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
