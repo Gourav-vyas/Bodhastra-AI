@@ -506,3 +506,16 @@ kbd { font: 500 12px var(--font) }
   .attach-button span { display: none }
 }
 
+.agent-option:disabled { opacity: .6; cursor: not-allowed }
+.model-warning { color: #be123c; font-weight: 700 }
+.thinking-details { margin: 6px 0 12px; color: var(--muted); font-size: 13px }
+.thinking-details summary { cursor: pointer; width: fit-content }
+.thinking-details div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 14rem;
+  overflow-y: auto;
+  margin-top: 6px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}

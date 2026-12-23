@@ -20,6 +20,10 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     messages: list[Message] = Field(min_length=1, max_length=256)
     think: bool = Field(default=False, strict=True)
+    model: str = Field(default="auto", min_length=1, max_length=128)
+    previous_model: str | None = Field(default=None, max_length=128)
+    include_thinking: bool = Field(default=False, strict=True)
+    progress: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def check_last_message(self):
@@ -39,6 +43,8 @@ class Metrics(BaseModel):
 
 class ChatResponse(BaseModel):
     model: str
+    fallback_from: str | None = None
+    thinking: str | None = None
     message: Message
     metrics: Metrics
 
@@ -51,6 +57,14 @@ class Health(BaseModel):
     detail: str | None = None
 
 
+class ModelStatus(BaseModel):
+    name: str
+    role: str
+    thinking: str
+    available: bool
+
+
 class Models(BaseModel):
     active_model: str
     models: list[str]
+    registry: list[ModelStatus]

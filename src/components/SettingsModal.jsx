@@ -30,7 +30,7 @@ export default function SettingsModal({ mode, onClose, enterToSend, setEnterToSe
           Send with Enter
           <input type="checkbox" checked={enterToSend} onChange={(e) => setEnterToSend(e.target.checked)} />
         </label>
-        <p>Bodhastra AI runs locally with Ollama. File analysis, web browsing and specialist routing are unavailable. Chats and settings stay in this tab until you reload it.</p>
+        <p>Bodhastra AI runs locally with Ollama. Auto selects a local model for each message. File analysis and web browsing are unavailable. Chats and settings stay in this tab until you reload it.</p>
       </> : shortcuts.map(([label, keys]) => (
         <div key={label} className="settings-row">{label}<kbd>{keys}</kbd></div>
       ))}

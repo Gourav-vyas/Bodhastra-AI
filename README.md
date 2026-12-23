@@ -1,6 +1,6 @@
 # Bodhastra AI
 
-Bodhastra AI is a local text chat app built with React, FastAPI and Ollama. It streams answers from `bodhastra:4b`, a local configuration of [Qwen3 4B](https://ollama.com/library/qwen3:4b) from Alibaba’s Qwen team. Chat requires no API key.
+Bodhastra AI is a local text chat app built with React, FastAPI and Ollama. Its default general chat model is `bodhastra:4b`, a local configuration of [Qwen3 4B](https://ollama.com/library/qwen3:4b) from Alibaba’s Qwen team. Chat requires no API key.
 
 ## What you can do
 
@@ -8,7 +8,9 @@ Bodhastra AI is a local text chat app built with React, FastAPI and Ollama. It s
 - Read Markdown replies with syntax highlighting and copy an answer or a code block.
 - Stop generation, regenerate the latest reply or enable **Deep Thinking** for a longer reasoning budget.
 
-**Current limits.** The agent selector is a preview. All options use the same model. The attachment button displays a filename locally. Neither the filename nor the file contents go to the API. Paste text into the message to discuss it. The app cannot browse, execute code, analyze files or route requests to specialists.
+**Auto** routes conversations to Bodhastra, programming to Qwen Coder and math or logic to DeepSeek. Use the top-right menu to select an installed chat model manually. See the [Phase 6 guide](PHASE6.md) for the routing rules, checks and memory settings.
+
+The attachment button displays a filename locally. Neither the filename nor the file contents go to the API. Paste text into the message to discuss it. The app cannot browse, execute code or analyze files.
 
 ## Architecture and privacy
 
@@ -19,7 +21,7 @@ Browser · React + Vite (localhost:5173)
 FastAPI (localhost:8000)
     │  POST /api/chat with a system prompt and recent messages
     ▼
-Ollama (localhost:11434) → bodhastra:4b
+Ollama (localhost:11434) → Bodhastra, Qwen Coder or DeepSeek
 ```
 
 The [frontend](src/chatApi.js) sends completed turns and the latest question. The [backend](backend/services/ollama_service.py) limits context, calls Ollama and [filters the response](backend/services/answers.py) before streaming text back as newline-delimited JSON. Stopped and failed turns stay out of later requests.
@@ -39,17 +41,9 @@ The Windows setup was checked with Python 3.13.14, Node.js 24 and Ollama 0.40.25
 
 Open PowerShell in the project root, the folder containing `package.json`. Use that folder for each terminal. The defaults work without environment files.
 
-### 1. Prepare the model
+### 1. Check the local models
 
-Start the Ollama app or run `ollama serve` in a separate terminal. Check installed models with `ollama list`. If you already have the project’s `bodhastra:4b` model, skip creation. Otherwise run these commands once. Skip the pull if `qwen3:4b` is already installed.
-
-```powershell
-ollama pull qwen3:4b
-ollama create bodhastra:4b -f .\Modelfile.bodhastra
-ollama list
-```
-
-Confirm that `bodhastra:4b` appears. The [Modelfile](Modelfile.bodhastra) customizes the prompt template and generation parameters. The app never pulls or creates models on startup. See the [Ollama Modelfile reference](https://docs.ollama.com/modelfile) for the CLI syntax.
+With Ollama running, use `ollama list` or `(Invoke-RestMethod http://localhost:11434/api/tags).models.name`. The app detects completed tags automatically. Leave ongoing downloads running. The existing [Modelfile](Modelfile.bodhastra) defines the Bodhastra template and parameters.
 
 ### 2. Install and start the API
 
@@ -84,7 +78,7 @@ The defaults work without environment files. To override them, copy [backend/.en
 | --- | --- | --- |
 | `VITE_API_URL` | `http://localhost:8000` | Backend origin without the `/api` suffix |
 | `OLLAMA_URL` | `http://localhost:11434` | Loopback Ollama origin |
-| `OLLAMA_MODEL` | `bodhastra:4b` | Installed local model |
+| `OLLAMA_MODEL` | `bodhastra:4b` | Default general chat tag. Keep the supplied tag for the custom template |
 | `CORS_ORIGINS` | localhost and 127.0.0.1 on port 5173 | JSON list of allowed browser origins |
 | `CONNECT_TIMEOUT` / `REQUEST_TIMEOUT` | 5 / 180 seconds | Connection and generation timeouts |
 | `KEEP_ALIVE` | `10m` | Keep the model warm after use |
@@ -102,11 +96,11 @@ All routes use the local backend origin. The API is intended for a single local 
 | Method and path | Result |
 | --- | --- |
 | `GET /api/health` | `backend`, `ollama_connected`, `active_model`, `model_available` and optional diagnostic `detail`. A reachable backend returns HTTP 200 even if Ollama is down. |
-| `GET /api/models` | `active_model` and installed model names in `models`. |
+| `GET /api/models` | `active_model` and installed names in `models`, plus `registry` with role, tag, thinking mode and availability. |
 | `POST /api/chat` | One JSON object with `model`, `message.role`, `message.content` and `metrics`. |
 | `POST /api/chat/stream` | Newline-delimited JSON over a streaming HTTP response. Close the request to cancel generation. |
 
-Both POST routes accept the same JSON body. Supply up to 256 ordered messages, ending with a user message. The backend supplies the system instruction. Only `user` and `assistant` messages are accepted. Set `think` to a boolean. It defaults to `false`.
+Both POST routes accept the same JSON body. Supply up to 256 ordered messages, ending with a user message. The backend supplies the system instruction. Only `user` and `assistant` messages are accepted. Use `model` with `"auto"` (default) or an exact chat tag. `previous_model` is an optional follow-up hint. `think` controls Bodhastra and defaults to false.
 
 ```json
 {
@@ -115,6 +109,7 @@ Both POST routes accept the same JSON body. Supply up to 256 ordered messages, e
     {"role": "assistant", "content": "Understood."},
     {"role": "user", "content": "What is my project called?"}
   ],
+  "model": "auto",
   "think": false
 }
 ```
@@ -126,20 +121,21 @@ $body = @{messages = @(@{role = 'user'; content = 'Explain gravity in one senten
 Invoke-RestMethod -Method Post -Uri http://localhost:8000/api/chat -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($body))
 ```
 
-In streaming mode append `content` from each `delta` event. A `done` event contains `metrics`. A terminal `error` event contains `detail` and `status` because HTTP headers may already have been sent. Clients must buffer incomplete lines between reads. Use an AbortController to stop a browser request.
+In streaming mode append `content` from each `delta` event. With `progress: true`, handle optional `queued` and `route` events. A fallback can issue a second route. The `done` event includes `model`, `fallback_from`, `think` and `metrics`. The non-streamed response includes `model` and `fallback_from` alongside the final message. A terminal `error` event contains `detail` and `status` because HTTP headers may already have been sent. Clients must buffer incomplete lines between reads. Use an AbortController to stop a browser request.
 
 Metrics include backend elapsed time, time to first final text and Ollama token generation time in milliseconds (`elapsed_ms`, `first_text_ms`, `generation_ms`), plus `output_tokens`, `dropped_messages` and `finish_reason`. Generation time includes reasoning or format tokens. Cold starts can add loading time.
 
-Normal mode uses a constrained answer field to keep the customized thinking model focused on the final response. Deep Thinking can take longer before the first visible text. The backend discards Ollama's thinking field and filters inline reasoning tags in both modes. If a Deep Thinking response has no identifiable boundary between reasoning and final text, the API returns an error. Model answers can still be incorrect or contain explanations, particularly in Hindi and Hinglish. Verify important information.
+Bodhastra's normal mode uses a constrained JSON answer. The GUI sets `include_thinking: true` to display separate `thinking` events in a collapsed section. Non-streamed requests with this flag receive a separate `thinking` field. Legacy clients receive final text only. The parser filters inline tags across chunks and rejects ambiguous implicit thinking without an answer boundary. Review generated code and factual claims before relying on them.
 
 If generation reaches the output limit, the API keeps any decoded answer text and reports `finish_reason` as `length`. The chat marks the answer as truncated. A long answer may fall outside the next request's context window. Include the last few lines when asking the assistant to continue, or request a smaller section at a time. If there is no visible answer yet, the API returns an error.
 
 ## Testing and troubleshooting
 
-Run the offline API tests and build the frontend from the project root.
+Run the offline API and frontend tests and build the frontend from the project root.
 
 ```powershell
 .\backend\.venv\Scripts\python.exe -m unittest discover -s backend\tests -v
+node --test tests/chatApi.test.mjs
 npm.cmd run build
 ```
 
@@ -150,7 +146,7 @@ For a live check, start Ollama and the API first. The following command uses the
 ```
 
 - **Backend unreachable** — Check `/api/health`, the API port, `VITE_API_URL` and the exact browser origin in `CORS_ORIGINS`. Restart Vite after changing its environment.
-- **Ollama unavailable or model missing** — Check `/api/tags` on port 11434. Verify the active tag and port. If the tag is missing, repeat the model setup above. Health checks list models without generating text.
+- **Ollama unavailable or model missing** — Check `/api/tags` on port 11434. Verify the active tag and port. Wait for a pending download or select an installed model. Health checks list models without generating text.
 - **Model load failure** — Free GPU memory or reduce `NUM_CTX` and the output limits together. Keep each output limit more than 1024 tokens below the context size.
 - **Generation interrupted** — Check the Ollama process. Retry with a shorter request or disable Deep Thinking. Increase `REQUEST_TIMEOUT` for slow machines. Increase the output limit for long answers if memory permits.
 - **Request rejected** — HTTP 422 indicates a malformed request. HTTP 413 indicates excessive input. Upstream errors use 502, 503 or 504, or the equivalent terminal stream event.

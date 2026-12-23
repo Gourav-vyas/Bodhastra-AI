@@ -4,7 +4,7 @@ import { shortcutKey } from './Sidebar.jsx'
 
 const textFormats = ['.txt', '.md', '.csv', '.json']
 
-export default function ChatComposer({ onSend, disabled, enterToSend, onStop, deepThinking, setDeepThinking }) {
+export default function ChatComposer({ onSend, disabled, enterToSend, onStop, canThink, deepThinking, setDeepThinking }) {
   const [text, setText] = useState('')
   const [file, setFile] = useState('')
   const [error, setError] = useState('')
@@ -61,10 +61,10 @@ export default function ChatComposer({ onSend, disabled, enterToSend, onStop, de
           <Paperclip size={18} /><span>Attach</span>
         </button>
         <input ref={fileRef} type="file" hidden accept={textFormats.join(',')} onChange={attach} />
-        <button className="thinking-toggle" aria-pressed={deepThinking} disabled={disabled}
-          onClick={() => setDeepThinking(!deepThinking)} title="Allow more time for complex questions">
+        {canThink && <button className="thinking-toggle" aria-pressed={deepThinking} disabled={disabled}
+          onClick={() => setDeepThinking(!deepThinking)} title="Allow extra thinking when Bodhastra answers. DeepSeek always reasons.">
           <Brain size={17} />Deep Thinking
-        </button>
+        </button>}
         <span className="composer-hint">{enterToSend ? 'Shift + Enter for a new line' : shortcutKey + ' + Enter to send'}</span>
         {disabled
           ? <button className="send-button" onClick={onStop} aria-label="Stop generating" title="Stop generating"><Square fill="currentColor" size={15} /></button>

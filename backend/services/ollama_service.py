@@ -1,7 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from time import perf_counter
 
 import httpx
@@ -10,6 +10,7 @@ from fastapi import Request
 from ..config import Settings
 from ..schemas import ChatRequest, Metrics
 from .answers import ANSWER_FORMAT, AnswerStream
+from .routing import Model, registry, select
 
 
 SYSTEM_PROMPT = (
@@ -38,6 +39,10 @@ class OllamaError(Exception):
         super().__init__(detail)
 
 
+class ModelLoadError(OllamaError):
+    """Retryable only before any generation frames have been received."""
+
+
 @asynccontextmanager
 async def translate_errors(timeout: float):
     try:
@@ -53,15 +58,24 @@ async def translate_errors(timeout: float):
         raise OllamaError("Ollama returned an invalid or incomplete answer. Try regenerating.") from exc
 
 
-def build_payload(chat: ChatRequest, config: Settings) -> dict:
-    output_limit = config.deep_num_predict if chat.think else config.num_predict
+def build_payload(chat: ChatRequest, config: Settings, model: Model | None = None) -> dict:
+    model = model or registry(config.ollama_model)[0]
+    think = model.thinking == "always" or (model.thinking == "optional" and chat.think)
+    structured = model.thinking == "optional" and not think
+    output_limit = config.deep_num_predict if think else config.num_predict
     system = SYSTEM_PROMPT
+    if model.role != "general":
+        system = (
+            f"You are Bodhastra AI's local {model.role} assistant running {model.name}. "
+            "Answer accurately in the requested language, matching English, Hindi or Hinglish. "
+            "Use Markdown and labelled code fences where useful. You cannot run code or browse."
+        )
     if "hinglish" in chat.messages[-1].content.casefold():
         system += (
             " For a Hinglish response, write in Roman script only. Mix everyday Hindi "
             "words with English technical terms in each sentence. Respond naturally and directly."
         )
-    if not chat.think:
+    if structured:
         system += JSON_INSTRUCTION
     # A conservative UTF-8 byte budget bounds Qwen BPE tokens without a tokenizer
     # download. Reserve space for the system prompt, template and completion.
@@ -78,19 +92,20 @@ def build_payload(chat: ChatRequest, config: Settings) -> dict:
     while history[-1]["role"] == "assistant":
         history.pop()
     payload = {
-        "model": config.ollama_model,
+        "model": model.name,
         "messages": [{"role": "system", "content": system}, *reversed(history)],
-        "think": chat.think,
         "stream": True,
         "keep_alive": config.keep_alive,
         "options": {
             "num_ctx": config.num_ctx, "num_predict": output_limit,
-            "temperature": config.deep_temperature if chat.think else config.temperature,
+            "temperature": config.deep_temperature if think else config.temperature,
             "top_p": config.top_p,
             "top_k": config.top_k, "repeat_penalty": config.repeat_penalty,
         },
     }
-    if not chat.think:
+    if model.thinking != "off":
+        payload["think"] = think
+    if structured:
         # The installed thinking-tuned weights sometimes emit a raw monologue
         # with think=false. Constrain generation before streaming any content.
         payload["format"] = ANSWER_FORMAT
@@ -101,24 +116,69 @@ class OllamaService:
     def __init__(self, client: httpx.AsyncClient, config: Settings):
         self.client = client
         self.config = config
+        self.inference = asyncio.Lock()
+        self.last_model = None
 
     async def models(self) -> list[str]:
         async with translate_errors(self.config.connect_timeout):
             response = await self.client.get("/api/tags")
             response.raise_for_status()
-            return [item["name"] for item in response.json()["models"] if not item.get("remote_host")]
+            names = []
+            for item in response.json()["models"]:
+                name = item["name"]
+                if not item.get("remote_host") and not name.endswith((":cloud", "-cloud")):
+                    names.append(name if ":" in name else name + ":latest")
+            return names
 
     async def events(self, chat: ChatRequest) -> AsyncIterator[dict]:
         start = perf_counter()
+        default = self.config.ollama_model
+        try:
+            target = select(chat, default)
+        except ValueError as exc:
+            raise OllamaError("Choose Auto or a registered chat model.", 422) from exc
+        if self.inference.locked() and chat.progress:
+            yield {"type": "queued"}
+        async with self.inference:
+            installed = await self.models()
+            candidates = [target]
+            if chat.model == "auto" and target.role != "general":
+                candidates.append(registry(default)[0])
+            for model in candidates:
+                if model.name not in installed:
+                    continue
+                payload = build_payload(chat, self.config, model)
+                route = {
+                    "model": model.name,
+                    "fallback_from": target.name if model != target else None,
+                    "think": payload.get("think", False),
+                }
+                if chat.progress:
+                    yield {"type": "route", **route,
+                           "switching": self.last_model not in (None, model.name)}
+                # A tag can disappear or a large model can fail to load after
+                # discovery. Never mix a second model into a partial answer.
+                try:
+                    async with aclosing(self._generate(chat, payload, start)) as events:
+                        async for event in events:
+                            if event["type"] == "done":
+                                event.update(route)
+                            yield event
+                    return
+                except ModelLoadError:
+                    if model == candidates[-1] or default not in installed:
+                        raise
+            raise OllamaError(f"{candidates[-1].name} is unavailable. Check installed models or choose another model.", 503)
+
+    async def _generate(self, chat: ChatRequest, payload: dict, start: float) -> AsyncIterator[dict]:
         first_text_ms = None
-        payload = build_payload(chat, self.config)
-        output = AnswerStream(structured=not chat.think)
+        output = AnswerStream(structured="format" in payload, implicit=payload.get("think", False))
         async with translate_errors(self.config.request_timeout):
             async with self.client.stream("POST", "/api/chat", json=payload) as response:
                 if response.status_code == 404:
-                    raise OllamaError(f"Model {self.config.ollama_model} is unavailable. Check ollama list.", 503)
+                    raise ModelLoadError(f"Model {payload['model']} is unavailable. Check ollama list.", 503)
                 if response.is_server_error:
-                    raise OllamaError("Ollama failed to load or run the model. Check available memory or reduce NUM_CTX.")
+                    raise ModelLoadError("Ollama failed to load or run the model. Check available memory or reduce NUM_CTX.")
                 response.raise_for_status()
                 async for line in response.aiter_lines():
                     if not line.strip():
@@ -126,15 +186,28 @@ class OllamaService:
                     frame = json.loads(line)
                     if "error" in frame:
                         raise OllamaError("Ollama could not complete generation. Check the model and available memory.")
+                    if not isinstance(frame.get("done", False), bool):
+                        raise ValueError("Invalid stream status")
+                    if frame.get("model", payload["model"]) != payload["model"]:
+                        raise OllamaError("Ollama returned an unexpected model. Check the installed tags.")
+                    self.last_model = payload["model"]
                     done = frame.get("done", False)
                     message = frame.get("message", {})
-                    # Never forward message.thinking, raw API frames, or upstream errors.
+                    # Only explicitly opted-in clients receive separate thinking events.
                     # The token limit may cut a JSON string or tag mid-token.
                     # Keep decoded text and withhold unfinished fragments.
                     limited = done and frame.get("done_reason") == "length"
+                    previous = len(output.reasoning)
+                    thinking = message.get("thinking", "")
+                    if not isinstance(thinking, str):
+                        raise ValueError("Invalid thinking field")
                     delta = output.feed(
-                        message.get("content", ""), done and not limited, thinking=bool(message.get("thinking"))
+                        message.get("content", ""), done and not limited, thinking=bool(thinking)
                     )
+                    if chat.include_thinking:
+                        reasoning = thinking + output.reasoning[previous:]
+                        if reasoning:
+                            yield {"type": "thinking", "content": reasoning}
                     if delta:
                         if first_text_ms is None:
                             first_text_ms = round((perf_counter() - start) * 1000, 1)

@@ -2,17 +2,51 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Menu, PanelLeftOpen, ChevronRight, LayoutGrid, ArrowDown } from 'lucide-react'
 import logo from './bodhastra.svg'
 import Sidebar from './components/Sidebar.jsx'
-import AgentSelector, { agents } from './components/AgentSelector.jsx'
+import AgentSelector from './components/AgentSelector.jsx'
 import WelcomeScreen from './components/WelcomeScreen.jsx'
 import ChatComposer from './components/ChatComposer.jsx'
 import { AssistantMessage, UserMessage, TypingIndicator } from './components/ChatMessage.jsx'
 import SettingsModal from './components/SettingsModal.jsx'
-import { streamChat } from './chatApi.js'
+import { getModels, generateReply } from './chatApi.js'
 
 const timeNow = () => new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date())
 
 export default function App() {
-  const [selectedAgent, setSelectedAgent] = useState(agents[0])
+  const [role, setRole] = useState('auto')
+  const [models, setModels] = useState([])
+  const [connection, setConnection] = useState('Checking models…')
+  const selected = models.find((item) => item.role === role)
+  const general = models.find((item) => item.role === 'general')
+  const canThink = (role === 'auto' || role === 'general') &&
+    general?.available && general.thinking === 'optional'
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let pending = false
+    const refresh = async () => {
+      if (pending) return
+      pending = true
+      try {
+        const catalog = await getModels(AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]))
+        setModels(catalog)
+        setConnection('')
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setConnection(error instanceof TypeError ? 'API offline' : 'Ollama unavailable')
+        }
+      } finally {
+        pending = false
+      }
+    }
+    refresh()
+    const timer = setInterval(refresh, 15000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
   const [chats, setChats] = useState([])
   const [activeId, setActiveId] = useState(0)
   const [dialog, setDialog] = useState(null)
@@ -66,7 +100,7 @@ export default function App() {
     requests.current.set(thread.id, controller)
     const reply = {
       id: ++nextId.current, role: 'assistant', text: '', time: timeNow(),
-      status: 'waiting', think: deepThinking,
+      status: 'waiting',
     }
     const pending = { ...thread, loading: true, messages: [...thread.messages, reply] }
     setChats((current) => [pending, ...current.filter((item) => item.id !== thread.id)])
@@ -78,16 +112,13 @@ export default function App() {
       }))
     }
 
-    let text = ''
     try {
-      const metrics = await streamChat(thread.messages, deepThinking, controller.signal, (delta) => {
-        text += delta
-        update({ text, status: 'generating' }, true)
-      })
-      update({ status: 'done', metrics })
+      const options = { model: selected?.name ?? 'auto', think: Boolean(canThink && deepThinking) }
+      const done = await generateReply(thread.messages, options, controller.signal, (changes) => update(changes, true))
+      update(done)
     } catch (error) {
       if (controller.signal.aborted) update({ status: 'stopped' })
-      else update({ text: '', status: 'error', error: error.message })
+      else update({ status: 'error', error: error.message })
     } finally {
       requests.current.delete(thread.id)
     }
@@ -121,7 +152,7 @@ export default function App() {
           <span className="mobile-brand">Bodhastra AI</span>
           <img className="mobile-logo" src={logo} alt="Bodhastra AI" width="30" height="30" />
         </div>
-        <AgentSelector selected={selectedAgent} setSelected={setSelectedAgent} />
+        <AgentSelector role={role} setRole={setRole} models={models} connection={connection} />
       </header>
 
       {!chat ? <WelcomeScreen onPrompt={sendMessage} /> : (
@@ -133,7 +164,7 @@ export default function App() {
             {chat.messages.map((message, index) => message.role === 'user'
               ? <UserMessage key={message.id} message={message} />
               : message.status === 'waiting'
-              ? <TypingIndicator key={message.id} think={message.think} />
+              ? <TypingIndicator key={message.id} message={message} />
               : <AssistantMessage key={message.id} message={message}
                   onRetry={!chat.loading && index === chat.messages.length - 1 ? retryLast : undefined} />)}
             <div ref={bottomRef} />
@@ -146,7 +177,7 @@ export default function App() {
       <div className="composer-dock">
         <ChatComposer key={activeId} onSend={sendMessage} disabled={chat?.loading} enterToSend={enterToSend}
           onStop={() => requests.current.get(activeId)?.abort()}
-          deepThinking={deepThinking} setDeepThinking={setDeepThinking} />
+          canThink={canThink} deepThinking={deepThinking} setDeepThinking={setDeepThinking} />
       </div>
     </main>
     {dialog && <SettingsModal mode={dialog} onClose={() => setDialog(null)}

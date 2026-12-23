@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from .config import Settings
 from .routes import chat, health, models
+from .services.embeddings import OllamaEmbedder
 from .services.ollama_service import OllamaError, OllamaService
 
 
@@ -22,6 +23,7 @@ def create_app(settings: Settings | None = None, transport=None) -> FastAPI:
             transport=transport,
         ) as client:
             app.state.ollama = OllamaService(client, config)
+            app.state.embedder = OllamaEmbedder(app.state.ollama)
             yield
 
     app = FastAPI(title="Bodhastra AI", lifespan=lifespan)

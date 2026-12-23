@@ -13,15 +13,20 @@ router = APIRouter()
 
 async def collect(chat: ChatRequest, service: OllamaService) -> ChatResponse:
     parts = []
+    thinking = []
     async with aclosing(service.events(chat)) as events:
         async for event in events:
             if event["type"] == "done":
                 return ChatResponse(
-                    model=service.config.ollama_model,
+                    model=event["model"], fallback_from=event["fallback_from"],
+                    thinking="".join(thinking) or None,
                     message=Message(role="assistant", content="".join(parts)),
                     metrics=event["metrics"],
                 )
-            parts.append(event["content"])
+            if event["type"] == "delta":
+                parts.append(event["content"])
+            elif event["type"] == "thinking":
+                thinking.append(event["content"])
     raise OllamaError("Generation ended without an answer.")
 
 

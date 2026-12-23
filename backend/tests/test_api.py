@@ -23,8 +23,18 @@ def frames(*messages, done=True):
     return httpx.Response(200, text="".join(json.dumps(line) + "\n" for line in lines))
 
 
+def with_default_model(handler):
+    def dispatch(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "bodhastra:4b"}]})
+        return handler(request)
+    return dispatch
+
+
 @asynccontextmanager
-async def client_for(handler):
+async def client_for(handler, *, discovery=False):
+    if not discovery:
+        handler = with_default_model(handler)
     app = create_app(Settings(_env_file=None, ollama_model="bodhastra:4b"), httpx.MockTransport(handler))
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -37,7 +47,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.url.path, "/api/tags")
             return httpx.Response(200, json={"models": [{"name": "bodhastra:4b"}]})
 
-        async with client_for(tags) as client:
+        async with client_for(tags, discovery=True) as client:
             origin = "http://localhost:5173"
             health = await client.get("/api/health", headers={"Origin": origin})
             self.assertEqual(health.headers["access-control-allow-origin"], origin)
@@ -50,7 +60,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json={"models": []})
             return httpx.Response(404)
 
-        async with client_for(handler) as client:
+        async with client_for(handler, discovery=True) as client:
             health = (await client.get("/api/health")).json()
             self.assertTrue(health["ollama_connected"])
             self.assertFalse(health["model_available"])
@@ -61,7 +71,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             def fail(request):
                 raise error("internal diagnostic")
 
-            async with client_for(fail) as client:
+            async with client_for(fail, discovery=True) as client:
                 health = (await client.get("/api/health")).json()
                 self.assertFalse(health["ollama_connected"])
                 self.assertEqual((await client.get("/api/models")).status_code, status)
@@ -165,7 +175,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             async def aclose(self):
                 closed.set()
 
-        transport = httpx.MockTransport(lambda req: httpx.Response(200, stream=WaitingStream()))
+        transport = httpx.MockTransport(with_default_model(lambda req: httpx.Response(200, stream=WaitingStream())))
         async with httpx.AsyncClient(base_url="http://test", transport=transport) as client:
             service = OllamaService(client, Settings(_env_file=None))
             events = service.events(ChatRequest(**BODY, think=True))
@@ -199,7 +209,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                 closed.set()
 
         app = create_app(Settings(_env_file=None), httpx.MockTransport(
-            lambda req: httpx.Response(200, stream=WaitingStream())
+            with_default_model(lambda req: httpx.Response(200, stream=WaitingStream()))
         ))
         request_body = json.dumps({**BODY, "think": True}).encode()
         scope = {

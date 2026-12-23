@@ -1,4 +1,4 @@
-const backend = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
+const backend = (import.meta.env?.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
 
 // Send complete turns plus the latest question. Neither file metadata nor
 // interrupted generations belong in the model's conversation history.
@@ -9,13 +9,24 @@ function context(messages) {
   }).slice(-255).map(({ role, text }) => ({ role, content: text }))
 }
 
-export async function streamChat(messages, think, signal, onText) {
+export async function getModels(signal) {
+  const response = await fetch(backend + '/api/models', { signal, cache: 'no-store' })
+  if (!response.ok) throw new Error('Ollama unavailable')
+  const { registry } = await response.json()
+  return registry.filter((item) => item.role !== 'embedding')
+}
+
+export async function streamChat(messages, { model, think }, signal, onEvent) {
+  const previous = messages.findLast((m) => m.role === 'assistant' && m.status === 'done')
   let response
   try {
     response = await fetch(backend + '/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: context(messages), think }),
+      body: JSON.stringify({
+        messages: context(messages), model, previous_model: previous?.model,
+        think, include_thinking: true, progress: true,
+      }),
       signal,
     })
   } catch (error) {
@@ -41,8 +52,11 @@ export async function streamChat(messages, think, signal, onText) {
         if (!line.trim()) continue
         const event = JSON.parse(line)
         if (event.type === 'error') throw new Error(event.detail)
-        if (event.type === 'done') return event.metrics
-        if (event.type === 'delta') onText(event.content)
+        if (event.type === 'done') {
+          if (!event.model || !event.metrics) throw new Error('Missing model details. Check the backend version.')
+          return event
+        }
+        onEvent(event)
       }
       if (done) throw new Error('The response ended early. Check the backend and regenerate.')
     }
@@ -55,4 +69,28 @@ export async function streamChat(messages, think, signal, onText) {
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
+}
+
+function modelDetails(event) {
+  return { model: event.model, fallback: event.fallback_from, think: event.think }
+}
+
+export async function generateReply(messages, options, signal, update) {
+  let text = ''
+  let thinking = ''
+  const done = await streamChat(messages, options, signal, (event) => {
+    if (event.type === 'queued') update({ queued: true })
+    if (event.type === 'route') {
+      update({ ...modelDetails(event), switching: event.switching, queued: false })
+    }
+    if (event.type === 'thinking') {
+      thinking += event.content
+      update({ thinking, status: 'generating' })
+    }
+    if (event.type === 'delta') {
+      text += event.content
+      update({ text, status: 'generating' })
+    }
+  })
+  return { ...modelDetails(done), status: 'done', metrics: done.metrics }
 }

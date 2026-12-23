@@ -3,6 +3,8 @@ from pathlib import Path
 from pydantic import Field, HttpUrl, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .services.routing import CODER, EMBEDDER, REASONER
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=Path(__file__).with_name(".env"), extra="ignore")
@@ -29,6 +31,10 @@ class Settings(BaseSettings):
             raise ValueError("OLLAMA_URL must point to the local Ollama server")
         if self.ollama_model.endswith((":cloud", "-cloud")):
             raise ValueError("Select an installed local model")
+        if ":" not in self.ollama_model:
+            self.ollama_model += ":latest"
+        if self.ollama_model in {CODER.name, REASONER.name, EMBEDDER.name}:
+            raise ValueError("OLLAMA_MODEL must be a general chat model")
         if max(self.num_predict, self.deep_num_predict) + 1024 >= self.num_ctx:
             raise ValueError("Increase NUM_CTX or reduce the output token limits")
         return self

@@ -20,11 +20,17 @@ export function AssistantMessage({ message, onRetry }) {
     <div className="message-content">
       <div className="message-meta">
         <strong>Bodhastra AI</strong>
+        {message.model && <span>{message.model}</span>}
         {message.think && <span>Deep Thinking</span>}
         <time>{message.time}</time>
-        {message.status === 'generating' && <span role="status">Generating…</span>}
+        {message.status === 'generating' && <span role="status">{message.text ? 'Generating…' : 'Thinking…'}</span>}
         {message.metrics && <span title="Total response time">{(message.metrics.elapsed_ms / 1000).toFixed(1)} s</span>}
       </div>
+      {message.fallback && <p className="reply-note">{message.fallback} unavailable · Using {message.model}</p>}
+      {message.thinking && <details className="thinking-details">
+        <summary>Thinking</summary>
+        <div>{message.thinking}</div>
+      </details>}
       {message.text && <div className="assistant-bubble">
         <Suspense fallback={message.text}><MarkdownAnswer text={message.text} /></Suspense>
       </div>}
@@ -55,10 +61,13 @@ export function UserMessage({ message }) {
   </div>
 }
 
-export function TypingIndicator({ think }) {
+export function TypingIndicator({ message }) {
+  let label = 'Preparing response…'
+  if (message.queued) label = 'Waiting for the previous request…'
+  if (message.model) label = (message.switching ? 'Switching to ' : 'Loading ') + message.model + '…'
   return <div className="message-row typing-row" role="status" aria-label="Bodhastra AI is typing">
     <img src={logo} width="30" height="30" alt="" />
-    <span className="reply-note">{think ? 'Thinking…' : 'Preparing response…'}</span>
+    <span className="reply-note">{label}</span>
     <div className="typing-bubble"><span /><span /><span /></div>
   </div>
 }

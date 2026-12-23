@@ -1,4 +1,4 @@
-"""Expose only the final answer, including across split JSON escapes and tags."""
+"""Separate answer and reasoning across split JSON escapes and tags."""
 
 import re
 
@@ -15,9 +15,11 @@ _TAG = re.compile(r"</?(?:think|thinking|analysis|reasoning)\s*>", re.I)
 
 
 class AnswerStream:
-    def __init__(self, structured: bool):
+    def __init__(self, structured: bool, *, implicit: bool = True):
         self.structured = structured
-        self.awaiting_boundary = not structured
+        self.awaiting_boundary = implicit and not structured
+        self.prefix = ""
+        self.reasoning = ""
         self.raw = ""
         self.answer = ""
 
@@ -35,6 +37,8 @@ class AnswerStream:
                     raise ValueError("Deep Thinking returned no answer boundary")
                 return ""
             start = marker.end() if marker[0].startswith("</") else marker.start()
+            if marker[0].startswith("</"):
+                self.prefix = self.raw[:marker.start()]
             self.raw = self.raw[start:]
             self.awaiting_boundary = False
 
@@ -55,27 +59,29 @@ class AnswerStream:
 
         # Ollama normally separates thinking. Suppress inline blocks as well.
         visible = []
+        hidden = [self.prefix]
         depth = start = 0
         for tag in _TAG.finditer(text):
-            if not depth:
-                visible.append(text[start:tag.start()])
+            (hidden if depth else visible).append(text[start:tag.start()])
             depth += -1 if tag[0].startswith("</") else 1
             if depth < 0:
                 raise ValueError("Unexpected closing tag")
             start = tag.end()
-        if not depth:
-            tail = text[start:]
-            # A tag can span arbitrarily many network chunks.
-            if not done and "<" in tail:
-                suffix = tail[tail.rindex("<"):]
-                if any(tag.startswith(suffix.lower().rstrip()) for tag in (
+        if depth and done:
+            raise ValueError("Unfinished thinking block")
+        tail = text[start:]
+        # Never emit a split marker, even if generation stopped mid-tag.
+        if "<" in tail:
+            suffix = tail[tail.rindex("<"):]
+            if (not done or len(suffix) >= 3) and any(
+                tag.startswith(suffix.lower().rstrip()) for tag in (
                     "<think>", "</think>", "<thinking>", "</thinking>",
                     "<analysis>", "</analysis>", "<reasoning>", "</reasoning>",
-                )):
-                    tail = tail[:-len(suffix)]
-            visible.append(tail)
-        elif done:
-            raise ValueError("Unfinished thinking block")
+                )
+            ):
+                tail = tail[:-len(suffix)]
+        (hidden if depth else visible).append(tail)
+        self.reasoning = "".join(hidden)
 
         answer = "".join(visible)
         if not answer.startswith(self.answer):
